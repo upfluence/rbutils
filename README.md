@@ -126,6 +126,19 @@ baggage in, and extracts them from, a carrier: any object responding to `[]`
 and `[]=` with lowercase header names (a `Hash`, a `Net::HTTP` request or a
 `Propagation::RackEnvCarrier`).
 
+`Upfluence::HTTP::Server` traces the incoming requests with
+`Middleware::Tracing` (the `tracer:` option defaults to
+`Upfluence::Tracing.tracer`): it continues the trace of the request headers,
+makes the extracted baggage current and names the span after the resolved
+route, e.g. `GET /users/:id`. `/healthcheck` and `/metrics` are not traced.
+
+Outgoing `Net::HTTP` requests are traced, and carry the trace context and
+baggage headers, once installed:
+
+```ruby
+Upfluence::Instrumentation::NetHTTPInstrumenter.install(filter: ->(http, req) { http.address != 'localhost' })
+```
+
 Without a tracer, `Upfluence::Tracing.tracer` is `NOOP_TRACER`: nothing is
 recorded but incoming trace contexts are still propagated. A collector
 implements `collect(record_span)`, which must not block, and `close`;
