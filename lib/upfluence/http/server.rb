@@ -17,6 +17,7 @@ require 'upfluence/http/middleware/handle_exception'
 require 'upfluence/http/middleware/prometheus'
 require 'upfluence/http/middleware/cors'
 require 'upfluence/http/middleware/request_stapler'
+require 'upfluence/http/middleware/tracing'
 require 'upfluence/instrumentation'
 
 begin
@@ -56,6 +57,7 @@ module Upfluence
           Instrumentation::ActiveRecordPoolInstrumenter.new
         ],
         admin_port:                      ENV.fetch('ADMIN_PORT', nil),
+        tracer:                          nil, # defaults to Upfluence::Tracing.tracer
         debug:                           ENV.fetch('DEBUG', nil)
       }
 
@@ -236,6 +238,7 @@ module Upfluence
         base_handler = @base_handler
 
         builder.instance_eval do
+          use Middleware::Tracing, tracer: opts[:tracer]
           use Middleware::RequestStapler, timeout: opts[:request_timeout]
           use Middleware::Logger
           use Middleware::Prometheus

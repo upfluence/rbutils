@@ -135,4 +135,18 @@ RSpec.describe Upfluence::HTTP::Server do
       expect(Upfluence.context.timeout).to be_nil
     end
   end
+
+  describe 'tracer' do
+    let(:collector) { Upfluence::Tracing::Collector::Static.new }
+    let(:tracer) { Upfluence::Tracing::Tracer.new(collector: collector) }
+    let(:server) { build_server(admin_port: nil, tracer: tracer) }
+    let(:builder) { server.instance_variable_get(:@production_builder) }
+
+    it 'traces the requests but the health checks' do
+      mock_request(builder, '/healthcheck')
+      mock_request(builder, '/orders')
+
+      expect(collector.spans.map { |s| [s.name, s.kind] }).to eq([['GET /orders', :server]])
+    end
+  end
 end

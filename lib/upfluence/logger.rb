@@ -1,4 +1,5 @@
 require 'logger'
+require 'upfluence/tracing/log_fields'
 
 module Upfluence
   class Logger < Logger
@@ -13,8 +14,16 @@ module Upfluence
       def call(severity, tstamp, _progname, msg)
         LOG_FORMAT % [
           severity[0], formatted_time(tstamp), formatted_caller,
-          message_to_str(msg)
+          message_to_str(msg) + tracing_fields
         ]
+      end
+
+      # Appends the identifiers of the current span, and the baggage keys
+      # listed in Upfluence::Tracing.log_baggage_keys, to the message.
+      def tracing_fields
+        fields = Tracing::LogFields.extract
+
+        fields.empty? ? '' : " #{Tracing::LogFields.format(fields)}"
       end
 
       def message_to_str(msg)

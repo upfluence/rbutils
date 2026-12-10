@@ -11,6 +11,7 @@ require 'upfluence/tracing/collector/log'
 require 'upfluence/tracing/tracer'
 require 'upfluence/tracing/propagation'
 require 'upfluence/tracing/log_fields'
+require 'upfluence/tracing/http_attributes'
 
 module Upfluence
   module Tracing
