@@ -6,6 +6,11 @@ module Upfluence
       thr = self.class.current
       wrappers = self.class.wrappers.reject { |k, _| opts.key?(k) && !opts[k] }.values
 
+      # Wrappers responding to capture read the state of the parent thread
+      # now, rather than when the new thread starts and the parent may have
+      # moved on.
+      wrappers = wrappers.map { |w| w.respond_to?(:capture) ? w.capture : w }
+
       super do
         wrappers.reduce(block) do |acc, wrapper|
           Proc.new { wrapper.wrap_thread(thr, acc) }

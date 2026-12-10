@@ -76,6 +76,64 @@ custom collector (`Collector::Prometheus.new(registry)` or
 `Collector::Static.new` for specs), and `Upfluence::Stats::NOOP_SCOPE` to
 disable metrics.
 
+### Tracing
+
+A light Ruby port of [upfluence/tracing](https://github.com/upfluence/tracing),
+compatible with the Go services: same span model, W3C `traceparent`,
+`tracestate` and `baggage` propagation, and the same trace-ID ratio sampling,
+so a trace keeps its sampling decision across Go and Ruby services.
+
+```ruby
+Upfluence::Tracing.tracer = Upfluence::Tracing::Tracer.new(
+  collector: collector, # provided by a backend
+  resource:  { 'service.name' => 'user-api' },
+  sampler:   Upfluence::Tracing::Sampler.parent_based(Upfluence::Tracing::Sampler.ratio(0.1))
+)
+
+tracer = Upfluence::Tracing.tracer.tracer('shopify', provider: 'shopify') # Span#scope == 'shopify'
+
+tracer.in_span('fetch_orders', kind: :client, attributes: { 'shop.id' => 42 }) do |span|
+  orders = fetch_orders
+
+  span.set_attributes('orders.count' => orders.size)
+end
+```
+
+`in_span` makes the span current, so spans started in the block are its
+children, and finishes it when the block returns. An exception raised by the
+block is recorded on the span, whose status is set to `:error`, and raised
+again. `start_span` returns a span the caller must `finish`.
+
+Spans take `set_attributes`, `add_event`, `record_exception`,
+`set_status(:error | :ok, description)` and `name=`. Attribute keys are
+strings, values are booleans, integers, floats or strings (other values are
+converted to strings, `nil` drops the attribute). Use `recording?` to skip
+computing expensive attributes.
+
+The current span and baggage are fiber-local, and are given to the threads
+created with `Upfluence::Thread`:
+
+```ruby
+baggage = Upfluence::Tracing.current_baggage.set('tenant', 'acme')
+
+Upfluence::Tracing.with_baggage(baggage) { Upfluence::Thread.new { work }.join }
+
+Upfluence::Tracing.current_span.context.trace_id
+```
+
+`Upfluence::Tracing::Propagation::DEFAULT` injects the current span context and
+baggage in, and extracts them from, a carrier: any object responding to `[]`
+and `[]=` with lowercase header names (a `Hash`, a `Net::HTTP` request or a
+`Propagation::RackEnvCarrier`).
+
+Without a tracer, `Upfluence::Tracing.tracer` is `NOOP_TRACER`: nothing is
+recorded but incoming trace contexts are still propagated. A collector
+implements `collect(record_span)`, which must not block, and `close`;
+`Collector::Log` writes the spans to `Upfluence.logger`, `Collector.multi`
+fans them out, and specs can use `Collector::Static` with
+`Upfluence::Tracing::Testing::IDGenerator` and `Testing::Clock` (require
+`upfluence/tracing/testing`) to assert whole `Record::Span` values.
+
 ### Mixins
 
 Based on the concept of [mixins](https://en.wikipedia.org/wiki/Mixin#:~:text=at%20the%20time.-,Definition,mixed%20in%20with%20other%20classes.), these classes provide some good tools, like:
