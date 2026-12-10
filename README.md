@@ -139,6 +139,31 @@ baggage headers, once installed:
 Upfluence::Instrumentation::NetHTTPInstrumenter.install(filter: ->(http, req) { http.address != 'localhost' })
 ```
 
+ActiveRecord connection checkouts and queries are traced and measured once
+installed:
+
+```ruby
+Upfluence::Instrumentation::ActiveRecordInstrumenter.install(
+  include_sql: true,          # db.query.text
+  ignore:      %w[SCHEMA]     # query names not traced, cached queries never are
+)
+```
+
+```
+GET /users/:id                 server
+├─ db.connection.checkout      internal  wait for a free connection
+├─ User Load                   client    SELECT "users".* FROM "users" WHERE ...
+└─ Order Load                  client
+```
+
+Each checkout is also recorded in the
+`active_record_pool_checkout_duration_seconds{pool}` histogram, and timeouts
+in `active_record_pool_checkout_timeouts_total{pool}`, whether or not the
+trace is sampled. The query text holds placeholders for the bound values, but
+not for the literals written in the queries, nor for any value when prepared
+statements are disabled: use `include_sql: false` if that can leak sensitive
+data.
+
 `Upfluence.logger` lines written while a span is current end with
 `tracing.trace_id=… tracing.span_id=…`, and with
 `tracing.baggage.<key>=…` for the keys listed in
