@@ -1,6 +1,8 @@
 require 'sentry-ruby'
 require 'upfluence/environment'
 require 'upfluence/logger'
+require 'upfluence/tracing/context'
+require 'upfluence/tracing/log_fields'
 
 module Upfluence
   module ErrorLogger
@@ -43,7 +45,9 @@ module Upfluence
       ].freeze
       MAX_TAG_SIZE = 8 * 1024
 
-      def initialize
+      # The block, if any, is given the Sentry configuration after the
+      # defaults are set.
+      def initialize(&configure)
         @tag_extractors = []
         @level_procs = [*DEFAULT_LEVEL_PROCS]
 
@@ -56,6 +60,8 @@ module Upfluence
           config.release = "#{ENV.fetch('PROJECT_NAME', nil)}-#{ENV.fetch('SEMVER_VERSION', nil)}"
           config.enable_tracing = false
           config.auto_session_tracking = false
+
+          configure&.call(config)
         end
 
         ::Sentry.set_tags(
@@ -74,6 +80,7 @@ module Upfluence
 
             event.transaction = tx_name if tx_name
             event.extra.merge!(prepare_extra(tags))
+            event.tags.merge!(tracing_tags)
 
             event.level = compute_exception_level(exc)
 
@@ -147,6 +154,19 @@ module Upfluence
       end
 
       private
+
+      # Links the event to the current trace, with the same keys as the log
+      # lines.
+      def tracing_tags
+        span_context = Upfluence::Tracing.current_span.context
+
+        return {} unless span_context.valid?
+
+        {
+          Upfluence::Tracing::LogFields::TRACE_ID_KEY => span_context.trace_id,
+          Upfluence::Tracing::LogFields::SPAN_ID_KEY  => span_context.span_id
+        }
+      end
 
       def prepare_extra(tags)
         tags.select { |_k, v| v.respond_to?(:size) && v.size < MAX_TAG_SIZE }
