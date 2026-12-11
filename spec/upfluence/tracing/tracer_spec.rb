@@ -151,6 +151,37 @@ RSpec.describe Upfluence::Tracing::Tracer do
     end
 
     context 'with the default sampler' do
+      let(:tracer) { build_tracer(sampler: described_class::DEFAULT_SAMPLER) }
+
+      it 'only starts a trace at the entry points, and drops the children of the other roots' do
+        tracer.in_span('GET /orders', kind: :server) { tracer.in_span('Order Load', kind: :client) { nil } }
+        tracer.in_span('consume', kind: :consumer) { nil }
+
+        orphan = tracer.in_span('POST', kind: :client) do |span|
+          tracer.in_span('pool.get') { |child| expect(child.recording?).to be(false) }
+
+          span
+        end
+
+        expect(orphan.recording?).to be(false)
+        expect(orphan.context.sampled?).to be(false)
+        expect(tracing_collector.spans.map { |s| [s.name, s.parent&.span_id] }).to eq(
+          [
+            ['GET /orders', nil],
+            ['Order Load', Upfluence::Tracing::Testing.span_id(1)],
+            ['consume', nil]
+          ]
+        )
+      end
+
+      it 'follows a sampled remote parent whatever the kind' do
+        context = Upfluence::Tracing.current_context.with_remote_span_context(span_context(10, 11))
+
+        Upfluence::Tracing.with_context(context) { tracer.start_span('child', kind: :client).finish }
+
+        expect(tracing_collector.spans.map(&:name)).to eq(['child'])
+      end
+
       it 'follows an unsampled remote parent' do
         context = Upfluence::Tracing.current_context.with_remote_span_context(span_context(10, 11, sampled: false))
 

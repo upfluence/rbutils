@@ -59,7 +59,9 @@ module Upfluence
 
       Config = Struct.new(:collector, :sampler, :resource, :id_generator, :clock, keyword_init: true)
 
-      DEFAULT_SAMPLER = Sampler.parent_based(Sampler::ALWAYS_ON)
+      # Children follow their parent, and only the entry points start a
+      # trace, see Sampler::EntryPoint.
+      DEFAULT_SAMPLER = Sampler.parent_based(Sampler.entry_point)
 
       attr_reader :scope, :attributes
 

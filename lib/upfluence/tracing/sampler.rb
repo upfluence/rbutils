@@ -37,6 +37,10 @@ module Upfluence
         def parent_based(root, **opts)
           ParentBased.new(root, **opts)
         end
+
+        def entry_point(sampler = ALWAYS_ON, **opts)
+          EntryPoint.new(sampler, **opts)
+        end
       end
 
       class Constant
@@ -67,6 +71,34 @@ module Upfluence
           sampled = (params.trace_id[16, 16].to_i(16) >> 1) < @threshold
 
           Sampler.result(sampled ? RECORD_AND_SAMPLE : DROP, params)
+        end
+      end
+
+      # Only lets the entry points of a service start a trace: the root spans
+      # of the given kinds, server and consumer by default, i.e. the incoming
+      # requests and the processing of messages or queued work. The other
+      # root spans, e.g. the outgoing calls or the queries of a background
+      # thread, are dropped, and so are their children under ParentBased. The
+      # decision for the entry points, and for the spans with a parent, is
+      # delegated to the sampler.
+      class EntryPoint
+        DEFAULT_KINDS = %i[server consumer].freeze
+
+        def initialize(sampler = ALWAYS_ON, kinds: DEFAULT_KINDS)
+          @sampler = sampler
+          @kinds   = kinds.map(&:to_sym).freeze
+        end
+
+        def should_sample(params)
+          return @sampler.should_sample(params) if entry_point?(params)
+
+          Sampler.result(DROP, params)
+        end
+
+        private
+
+        def entry_point?(params)
+          params.parent_context&.valid? || @kinds.include?(params.kind)
         end
       end
 

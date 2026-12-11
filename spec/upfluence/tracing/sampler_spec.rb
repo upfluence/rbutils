@@ -4,8 +4,8 @@ require 'support/tracing'
 RSpec.describe Upfluence::Tracing::Sampler do
   include TracingHelpers
 
-  def params(trace_id: "01#{'0' * 30}", parent: nil)
-    described_class::Parameters.new(parent_context: parent, trace_id: trace_id, name: 'foo', kind: :internal,
+  def params(trace_id: "01#{'0' * 30}", parent: nil, kind: :internal)
+    described_class::Parameters.new(parent_context: parent, trace_id: trace_id, name: 'foo', kind: kind,
                                     attributes: {})
   end
 
@@ -40,6 +40,33 @@ RSpec.describe Upfluence::Tracing::Sampler do
       )
 
       expect(result).to eq(described_class::Result.new(decision: :drop, attributes: {}, trace_state: 'a=1'))
+    end
+  end
+
+  describe '.entry_point' do
+    let(:sampler) { described_class.entry_point(described_class::Constant.new(described_class::RECORD_ONLY)) }
+
+    [
+      ['delegates the server roots', { kind: :server }, :record_only],
+      ['delegates the consumer roots', { kind: :consumer }, :record_only],
+      ['drops the client roots', { kind: :client }, :drop],
+      ['drops the producer roots', { kind: :producer }, :drop],
+      ['drops the internal roots', { kind: :internal }, :drop],
+      ['delegates the spans with a parent', { kind: :client, parent: :parent }, :record_only]
+    ].each do |name, opts, decision|
+      it name do
+        opts = opts.merge(parent: span_context(1, 1)) if opts[:parent]
+
+        expect(sampler.should_sample(params(**opts)).decision).to eq(decision)
+      end
+    end
+
+    it 'takes the kinds of the entry points' do
+      sampler = described_class.entry_point(kinds: %w[server producer])
+
+      expect(%i[server producer consumer].map { |k| sampler.should_sample(params(kind: k)).decision }).to eq(
+        %i[record_and_sample record_and_sample drop]
+      )
     end
   end
 

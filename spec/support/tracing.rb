@@ -12,8 +12,13 @@ module TracingHelpers
     @tracing_collector ||= Upfluence::Tracing::Collector::Static.new
   end
 
+  # Records every root span: the default sampler only lets the entry points
+  # start a trace, which the specs of Tracer and Sampler cover.
+  ALWAYS_ON = Upfluence::Tracing::Sampler.parent_based(Upfluence::Tracing::Sampler::ALWAYS_ON)
+
   def build_tracer(**opts)
     Upfluence::Tracing::Tracer.new(
+      sampler:      ALWAYS_ON,
       collector:    tracing_collector,
       id_generator: Upfluence::Tracing::Testing::IDGenerator.new,
       clock:        tracing_clock,

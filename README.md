@@ -87,7 +87,9 @@ so a trace keeps its sampling decision across Go and Ruby services.
 Upfluence::Tracing.tracer = Upfluence::Tracing::Tracer.new(
   collector: collector, # provided by a backend
   resource:  { 'service.name' => 'user-api' },
-  sampler:   Upfluence::Tracing::Sampler.parent_based(Upfluence::Tracing::Sampler.ratio(0.1))
+  sampler:   Upfluence::Tracing::Sampler.parent_based(
+    Upfluence::Tracing::Sampler.entry_point(Upfluence::Tracing::Sampler.ratio(0.1))
+  )
 )
 
 tracer = Upfluence::Tracing.tracer.tracer('shopify', provider: 'shopify') # Span#scope == 'shopify'
@@ -103,6 +105,22 @@ end
 children, and finishes it when the block returns. An exception raised by the
 block is recorded on the span, whose status is set to `:error`, and raised
 again. `start_span` returns a span the caller must `finish`.
+
+Only the entry points of a service start a trace by default: the root spans
+of kind `:server` or `:consumer`, i.e. the incoming requests and the
+processing of messages or queued work. The other root spans, e.g. the calls
+and queries made by a background thread, are not recorded, and neither are
+their children nor the services they call. Give a background job a trace by
+starting each iteration as a consumer span, as OpenTelemetry does for the
+processing of messages:
+
+```ruby
+tracer.in_span('crm.forwarder.flush', kind: :consumer) { flush }
+```
+
+`Sampler.entry_point(sampler, kinds: %i[server consumer])` applies this rule
+and delegates the decision for the entry points to `sampler`;
+`Tracer::DEFAULT_SAMPLER` is `Sampler.parent_based(Sampler.entry_point)`.
 
 Spans take `set_attributes`, `add_event`, `record_exception`,
 `set_status(:error | :ok, description)` and `name=`. Attribute keys are
