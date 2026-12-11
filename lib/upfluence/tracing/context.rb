@@ -7,14 +7,16 @@ module Upfluence
     CONTEXT_KEY = :upfluence_tracing_context
 
     # What is carried along the execution: the current span, parent of the
-    # spans started from it, and the baggage. It is immutable, the current
-    # context is stored in a fiber-local variable.
+    # spans started from it, the baggage, and whether the tracers are
+    # suppressed. It is immutable, the current context is stored in a
+    # fiber-local variable.
     class Context
       attr_reader :span, :baggage
 
-      def initialize(span: NOOP_SPAN, baggage: Baggage::EMPTY)
-        @span    = span
-        @baggage = baggage
+      def initialize(span: NOOP_SPAN, baggage: Baggage::EMPTY, suppressed: false)
+        @span       = span
+        @baggage    = baggage
+        @suppressed = suppressed
 
         freeze
       end
@@ -26,7 +28,7 @@ module Upfluence
       end
 
       def with_span(span)
-        Context.new(span: span, baggage: @baggage)
+        Context.new(span: span, baggage: @baggage, suppressed: @suppressed)
       end
 
       # Returns a context whose parent is the given span context, flagged as
@@ -37,7 +39,16 @@ module Upfluence
       end
 
       def with_baggage(baggage)
-        Context.new(span: @span, baggage: baggage)
+        Context.new(span: @span, baggage: baggage, suppressed: @suppressed)
+      end
+
+      def suppressed?
+        @suppressed
+      end
+
+      # Returns a context in which the tracers start non recording spans.
+      def with_suppressed
+        Context.new(span: @span, baggage: @baggage, suppressed: true)
       end
 
       # Captures the context of the thread creating an Upfluence::Thread so
@@ -92,6 +103,14 @@ module Upfluence
 
       def with_baggage(baggage)
         with_context(current_context.with_baggage(baggage)) { yield baggage }
+      end
+
+      # Runs the block without recording spans: the tracers start non
+      # recording spans carrying the current span context. It keeps the
+      # tracing backends from tracing their own exports, e.g. the Net::HTTP
+      # requests of a collector.
+      def suppress(&block)
+        with_context(current_context.with_suppressed, &block)
       end
     end
   end

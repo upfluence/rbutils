@@ -103,6 +103,23 @@ RSpec.describe Upfluence::Tracing::Tracer do
       )
     end
 
+    it 'starts non recording spans within Tracing.suppress' do
+      tracer.in_span('parent') do |parent|
+        Upfluence::Tracing.suppress do
+          tracer.in_span('suppressed') do |span|
+            expect(span.recording?).to be(false)
+            expect(span.context).to eq(parent.context)
+          end
+
+          expect(Upfluence::Tracing.current_context.with_span(parent).suppressed?).to be(true)
+        end
+
+        expect(Upfluence::Tracing.current_context.suppressed?).to be(false)
+      end
+
+      expect(tracing_collector.spans.map(&:name)).to eq(['parent'])
+    end
+
     it 'rejects unknown kinds' do
       expect { tracer.start_span('foo', kind: :unknown) }.to raise_error(ArgumentError)
     end

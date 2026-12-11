@@ -87,9 +87,12 @@ module Upfluence
       end
 
       # Starts a span, child of the current span unless new_root is set. The
-      # caller must finish it, prefer in_span.
+      # caller must finish it, prefer in_span. Within Tracing.suppress, the
+      # span is not recording, as with the NoopTracer.
       def start_span(name, kind: :internal, attributes: {}, links: [], new_root: false)
         raise ArgumentError, "unknown span kind: #{kind.inspect}" unless Record::KINDS.include?(kind)
+
+        return NOOP_TRACER.start_span(name, new_root: new_root) if Tracing.current_context.suppressed?
 
         parent = new_root ? nil : Tracing.current_span.context
         parent = nil unless parent&.valid?
