@@ -169,6 +169,10 @@ data.
 `tracing.baggage.<key>=…` for the keys listed in
 `Upfluence::Tracing.log_baggage_keys = %w[tenant]`.
 
+`Upfluence::Pool#pop` is traced as a `pool.get` span, flagged with
+`upfluence.pool.waited` when no resource was free; pass `name:` (and
+optionally `tracer:`) to the pool options to label it.
+
 Without a tracer, `Upfluence::Tracing.tracer` is `NOOP_TRACER`: nothing is
 recorded but incoming trace contexts are still propagated. A collector
 implements `collect(record_span)`, which must not block, and `close`;
