@@ -178,6 +178,22 @@ fans them out, and specs can use `Collector::Static` with
 `Upfluence::Tracing::Testing::IDGenerator` and `Testing::Clock` (require
 `upfluence/tracing/testing`) to assert whole `Record::Span` values.
 
+A backend exporting over the network only implements `export(spans)` and
+wraps it with `Collector::Batch`, which queues the spans and exports them from
+a background thread, restarted in forked processes:
+
+```ruby
+collector = Upfluence::Tracing::Collector::Batch.new(
+  exporter,
+  policy: Upfluence::Tracing::Collector::Batch::Policy.new(max_spans: 256, flush_after: 2),
+  sizer:  ->(span) { estimated_bytes(span) } # enables policy.max_bytes
+)
+```
+
+Exports run within `Upfluence::Tracing.suppress { }`, in which tracers only
+start non recording spans, so that the requests of the exporter, e.g. through
+the `Net::HTTP` instrumentation, are not traced themselves.
+
 ### Mixins
 
 Based on the concept of [mixins](https://en.wikipedia.org/wiki/Mixin#:~:text=at%20the%20time.-,Definition,mixed%20in%20with%20other%20classes.), these classes provide some good tools, like:
