@@ -1,10 +1,16 @@
 require 'upfluence/stats'
 require 'upfluence/timeout'
+require 'upfluence/tracing'
 
 module Upfluence
   class Pool
     class UnknownResource < RuntimeError; end
     class NoInstanciationBlock < RuntimeError; end
+
+    GET_SPAN_NAME    = 'pool.get'.freeze
+    NAME_ATTRIBUTE   = 'upfluence.pool.name'.freeze
+    MAX_ATTRIBUTE    = 'upfluence.pool.max'.freeze
+    WAITED_ATTRIBUTE = 'upfluence.pool.waited'.freeze
 
     class Metrics
       def self.standardized_metrics(n, scope: Upfluence::Stats.root_scope)
@@ -81,6 +87,8 @@ module Upfluence
 
     attr_reader :max
 
+    # Options: timeout, metrics, and for the pool.get spans a name and a
+    # tracer, Upfluence::Tracing.tracer by default, read on every pop.
     def initialize(size = 0, options = {}, &block)
       raise NoInstanciationBlock unless block
 
@@ -93,6 +101,8 @@ module Upfluence
       @shutdown_block = nil
       @timeout = options.fetch :timeout, 5
       @metrics = options.fetch(:metrics, NullMetrics.new)
+      @name = options[:name]
+      @tracer = options[:tracer]
 
       @metrics.set_size(size)
     end
@@ -120,7 +130,27 @@ module Upfluence
       end
     end
 
+    # Traced as a pool.get span covering the wait for a resource and its
+    # creation when needed.
     def pop(options = {})
+      tracer = @tracer || Upfluence::Tracing.tracer
+
+      attributes = { NAME_ATTRIBUTE => @name, MAX_ATTRIBUTE => @max, WAITED_ATTRIBUTE => false }
+
+      tracer.in_span(GET_SPAN_NAME, attributes: attributes) { |span| acquire(options, span) }
+    end
+
+    def empty?
+      (@redeemed.length - @que.length) >= @max
+    end
+
+    def length
+      @max - @redeemed.length + @que.length
+    end
+
+    private
+
+    def acquire(options, span)
       timeout = options.fetch :timeout, @timeout
       effective = [timeout, Upfluence.context.timeout].compact.min
       deadline = Time.now + effective
@@ -148,21 +178,15 @@ module Upfluence
           to_wait = deadline - Time.now
           raise ::Timeout::Error.new("Waited #{timeout} sec") if to_wait <= 0
 
-          t0 ||= Time.now
+          unless t0
+            t0 = Time.now
+            span.set_attributes(WAITED_ATTRIBUTE => true)
+          end
+
           @resource.wait(@mutex, to_wait)
         end
       end
     end
-
-    def empty?
-      (@redeemed.length - @que.length) >= @max
-    end
-
-    def length
-      @max - @redeemed.length + @que.length
-    end
-
-    private
 
     def remove_from_redeemed(obj)
       raise UnknownResource unless @redeemed.map(&:object_id).include? obj.object_id

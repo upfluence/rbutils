@@ -166,6 +166,10 @@ not for the literals written in the queries, nor for any value when prepared
 statements are disabled: use `include_sql: false` if that can leak sensitive
 data.
 
+`Upfluence::Pool#pop` is traced as a `pool.get` span, flagged with
+`upfluence.pool.waited` when no resource was free; pass `name:` (and
+optionally `tracer:`) to the pool options to label it.
+
 Without a tracer, `Upfluence::Tracing.tracer` is `NOOP_TRACER`: nothing is
 recorded but incoming trace contexts are still propagated. A collector
 implements `collect(record_span)`, which must not block, and `close`;
