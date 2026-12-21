@@ -26,6 +26,16 @@ module Upfluence
             level if exception.message.downcase.include?(downcased_message)
           end
         end
+
+        # Sentry reads the request body from the current position of the
+        # input, which is at its end once the application has read it.
+        def rewind_rack_input(env)
+          input = env&.fetch('rack.input', nil)
+
+          input.rewind if input.respond_to?(:rewind)
+        rescue IOError
+          nil
+        end
       end
 
       DEFAULT_LEVEL_PROCS = [
@@ -106,6 +116,7 @@ module Upfluence
           end
 
           scope.set_extras(prepare_extra(context))
+          self.class.rewind_rack_input(scope.rack_env)
 
           ::Sentry.capture_exception(error)
         end
@@ -141,6 +152,8 @@ module Upfluence
           end
             return
           end
+
+          Sentry.rewind_rack_input(env)
 
           super
         end
