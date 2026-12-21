@@ -90,6 +90,8 @@ module Upfluence
           request.env['upfluence.request_body'] ||= begin
             request.body.rewind
             request.body.read
+          ensure
+            request.body.rewind
           end
         end
 
