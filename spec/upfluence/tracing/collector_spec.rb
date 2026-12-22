@@ -31,6 +31,21 @@ RSpec.describe Upfluence::Tracing::Collector do
       expect { multi.close }.to raise_error(IOError, 'closed')
       expect(closed).to eq(%i[a b])
     end
+
+    it 'logs the errors of a collector and forwards the span to the others' do
+      failing = described_class::Noop.new
+      span    = span_record(name: 'foo', span_context: span_context(1, 1))
+
+      allow(failing).to receive(:collect).and_raise(IOError, 'unreachable')
+      allow(Upfluence.logger).to receive(:warn)
+
+      described_class.multi(a, failing, b).collect(span)
+
+      expect([a.spans, b.spans]).to eq([[span], [span]])
+      expect(Upfluence.logger).to have_received(:warn).once.with(
+        'tracing: Upfluence::Tracing::Collector::Noop: IOError: unreachable'
+      )
+    end
   end
 
   describe described_class::Static do

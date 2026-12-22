@@ -1,3 +1,5 @@
+require 'upfluence/logger'
+
 module Upfluence
   module Tracing
     # A collector receives the finished spans, as Record::Span values, and
@@ -6,7 +8,7 @@ module Upfluence
     #   collect(span) is called on the thread that finished the span and
     #   must not block: buffer the spans and export them in the background,
     #   or drop them. The span can be shared with other collectors and is
-    #   frozen.
+    #   frozen. The errors it raises are logged and the span is lost.
     #
     #   close flushes and releases the resources.
     module Collector
@@ -25,7 +27,7 @@ module Upfluence
         end
 
         def collect(span)
-          @collectors.each { |c| c.collect(span) }
+          @collectors.each { |c| Collector.collect(c, span) }
         end
 
         def close
@@ -40,6 +42,18 @@ module Upfluence
       end
 
       class << self
+        # Hands the span to the collector. The errors it raises are logged,
+        # so that tracing never breaks the traced code.
+        def collect(collector, span)
+          collector.collect(span)
+
+          nil
+        rescue StandardError => e
+          Upfluence.logger.warn("tracing: #{collector.class}: #{e.class}: #{e.message}")
+
+          nil
+        end
+
         def multi(*collectors)
           case collectors.length
           when 0 then NOOP

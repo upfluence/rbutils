@@ -190,7 +190,8 @@ optionally `tracer:`) to the pool options to label it.
 
 Without a tracer, `Upfluence::Tracing.tracer` is `NOOP_TRACER`: nothing is
 recorded but incoming trace contexts are still propagated. A collector
-implements `collect(record_span)`, which must not block, and `close`;
+implements `collect(record_span)`, which must not block and whose errors are
+logged rather than raised to the traced code, and `close`;
 `Collector::Log` writes the spans to `Upfluence.logger`, `Collector.multi`
 fans them out, and specs can use `Collector::Static` with
 `Upfluence::Tracing::Testing::IDGenerator` and `Testing::Clock` (require

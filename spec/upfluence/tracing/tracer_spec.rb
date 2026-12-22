@@ -69,6 +69,18 @@ RSpec.describe Upfluence::Tracing::Tracer do
         ]
       )
     end
+
+    it 'logs the errors of the collector without altering the outcome of the block' do
+      allow(tracing_collector).to receive(:collect).and_raise(IOError, 'unreachable')
+      allow(Upfluence.logger).to receive(:warn)
+
+      expect(tracer.in_span('ok') { :done }).to eq(:done)
+      expect { tracer.in_span('fail') { raise ArgumentError, 'boom' } }.to raise_error(ArgumentError, 'boom')
+
+      expect(Upfluence.logger).to have_received(:warn).twice.with(
+        'tracing: Upfluence::Tracing::Collector::Static: IOError: unreachable'
+      )
+    end
   end
 
   describe '#start_span' do

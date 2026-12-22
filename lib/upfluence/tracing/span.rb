@@ -1,4 +1,5 @@
 require 'upfluence/tracing/attributes'
+require 'upfluence/tracing/collector'
 require 'upfluence/tracing/record'
 require 'upfluence/tracing/span_context'
 
@@ -68,9 +69,7 @@ module Upfluence
           build_record(@config.clock.now)
         end
 
-        @config.collector.collect(record)
-
-        nil
+        Collector.collect(@config.collector, record)
       end
 
       def name=(name)
