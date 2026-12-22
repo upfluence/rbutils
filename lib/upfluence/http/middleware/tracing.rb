@@ -11,22 +11,31 @@ module Upfluence
       # the request headers, and makes it current with the extracted baggage
       # until the response body is closed. The span is named after the method
       # and the resolved route, e.g. "GET /users/:id".
+      #
+      # The ID of the traces started here, sampled or not, is returned in a
+      # response header, for the clients to report it. The callers sending a
+      # trace context already know it.
       class Tracing
         Attrs = ::Upfluence::Tracing::HTTPAttributes
+
+        TRACE_ID_HEADER = 'x-upfluence-trace-id'.freeze
 
         UNTRACED_PATHS = %w[/healthcheck /metrics].freeze
         DEFAULT_FILTER = ->(env) { !UNTRACED_PATHS.include?(env['PATH_INFO']) }
 
         # The filter returns false for the requests not to trace, the span
         # name block takes the env and replaces the default name. The tracer
-        # defaults to Upfluence::Tracing.tracer, read on every request.
+        # defaults to Upfluence::Tracing.tracer, read on every request. The
+        # response header is the lowercase name of the header holding the
+        # trace ID, nil not to return it.
         def initialize(app, tracer: nil, propagator: ::Upfluence::Tracing::Propagation::DEFAULT,
-                       filter: DEFAULT_FILTER, span_name: nil)
-          @app        = app
-          @tracer     = tracer
-          @propagator = propagator
-          @filter     = filter
-          @span_name  = span_name
+                       filter: DEFAULT_FILTER, span_name: nil, response_header: TRACE_ID_HEADER)
+          @app             = app
+          @tracer          = tracer
+          @propagator      = propagator
+          @filter          = filter
+          @span_name       = span_name
+          @response_header = response_header
         end
 
         def call(env)
@@ -37,10 +46,12 @@ module Upfluence
             context: ::Upfluence::Tracing.current_context
           )
 
-          span    = ::Upfluence::Tracing.with_context(context) { start_span(env) }
-          context = context.with_span(span)
+          span      = ::Upfluence::Tracing.with_context(context) { start_span(env) }
+          new_trace = !context.span_context.valid? && span.context.valid?
+          context   = context.with_span(span)
 
           status, headers, body = ::Upfluence::Tracing.with_context(context) { @app.call(env) }
+          headers = headers.merge(@response_header => span.context.trace_id) if new_trace && @response_header
 
           [status, headers, BodyProxy.new(body, context) { finish(span, env, status) }]
         rescue Exception => e

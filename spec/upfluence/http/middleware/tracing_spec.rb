@@ -166,8 +166,86 @@ RSpec.describe Upfluence::HTTP::Middleware::Tracing do
   end
 
   it 'skips the health checks' do
-    expect(request(:get, '/healthcheck').status).to eq(200)
+    response = request(:get, '/healthcheck')
+
+    expect([response.status, response['x-upfluence-trace-id']]).to eq([200, nil])
     expect(tracing_collector.spans).to be_empty
+  end
+
+  describe 'the trace ID response header' do
+    let(:trace_id) { Upfluence::Tracing::Testing.trace_id(1) }
+    let(:valid) { '00-0000000000000000000000000000000a-000000000000000b-01' }
+
+    def returned(headers = {})
+      request(:get, '/users/42', headers)['x-upfluence-trace-id']
+    end
+
+    it 'is returned when the request carries no valid trace context' do
+      expect(returned).to eq(trace_id)
+      expect(returned('HTTP_TRACEPARENT' => 'invalid')).to eq(Upfluence::Tracing::Testing.trace_id(2))
+    end
+
+    it 'is not returned when the request carries a trace context' do
+      expect(returned('HTTP_TRACEPARENT' => valid)).to be_nil
+      expect(returned('HTTP_TRACEPARENT' => valid.sub(/01\z/, '00'))).to be_nil
+    end
+
+    it 'is returned with the errors rendered by HandleException' do
+      endpoint = self.endpoint
+      tracer   = self.tracer
+      app      = Upfluence::HTTP::Builder.new do
+        use Upfluence::HTTP::Middleware::Tracing, tracer: tracer
+        use Upfluence::HTTP::Middleware::HandleException
+        map('/users') { run endpoint }
+      end
+
+      response = Rack::MockRequest.new(app).post('/users/boom/now')
+
+      expect([response.status, response['x-upfluence-trace-id']]).to eq([500, trace_id])
+    end
+
+    it 'keeps the headers of the application, even frozen' do
+      inner = ->(_env) { [200, { 'x-foo' => 'bar' }.freeze, ['ok']] }
+
+      _, headers, = described_class.new(inner, tracer: tracer).call(Rack::MockRequest.env_for('/'))
+
+      expect(headers).to eq('x-foo' => 'bar', 'x-upfluence-trace-id' => trace_id)
+    end
+
+    context 'when the trace is not sampled' do
+      let(:tracer) { build_tracer(sampler: Upfluence::Tracing::Sampler::ALWAYS_OFF) }
+
+      it 'is returned' do
+        expect(returned).to eq(trace_id)
+        expect(tracing_collector.spans).to be_empty
+      end
+    end
+
+    context 'with the noop tracer' do
+      let(:tracer) { Upfluence::Tracing::NOOP_TRACER }
+
+      it 'is not returned' do
+        expect(returned).to be_nil
+      end
+    end
+
+    context 'with another name' do
+      let(:opts) { { response_header: 'x-trace' } }
+
+      it 'uses it' do
+        response = request(:get, '/users/42')
+
+        expect([response['x-trace'], response['x-upfluence-trace-id']]).to eq([trace_id, nil])
+      end
+    end
+
+    context 'without a name' do
+      let(:opts) { { response_header: nil } }
+
+      it 'is not returned' do
+        expect(returned).to be_nil
+      end
+    end
   end
 
   context 'with a span name and a filter' do

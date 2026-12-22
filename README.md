@@ -150,6 +150,14 @@ and `[]=` with lowercase header names (a `Hash`, a `Net::HTTP` request or a
 makes the extracted baggage current and names the span after the resolved
 route, e.g. `GET /users/:id`. `/healthcheck` and `/metrics` are not traced.
 
+When the request carries no valid trace context, the ID of the trace started for
+it is returned in the `x-upfluence-trace-id` response header, so that clients can
+report it. It is returned for the traces that are not sampled too: these can't be
+found in the tracing backend, but the Sentry events are tagged with the same ID.
+Browsers only let cross-origin scripts read it if the response lists it in
+`Access-Control-Expose-Headers`. The `response_header:` option of the middleware
+renames the header, or removes it when `nil`.
+
 Outgoing `Net::HTTP` requests are traced, and carry the trace context and
 baggage headers, once installed:
 

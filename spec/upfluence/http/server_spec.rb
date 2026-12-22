@@ -142,6 +142,12 @@ RSpec.describe Upfluence::HTTP::Server do
     let(:server) { build_server(admin_port: nil, tracer: tracer) }
     let(:builder) { server.instance_variable_get(:@production_builder) }
 
+    it 'returns the ID of the trace' do
+      resp = mock_request(builder, '/orders')
+
+      expect(resp['x-upfluence-trace-id']).to eq(collector.spans.first.span_context.trace_id)
+    end
+
     it 'traces the requests but the health checks' do
       mock_request(builder, '/healthcheck')
       mock_request(builder, '/orders')
