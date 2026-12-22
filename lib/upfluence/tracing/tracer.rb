@@ -1,8 +1,11 @@
+require 'upfluence/stats'
 require 'upfluence/tracing/attributes'
 require 'upfluence/tracing/collector'
+require 'upfluence/tracing/collector/stats'
 require 'upfluence/tracing/context'
 require 'upfluence/tracing/record'
 require 'upfluence/tracing/sampler'
+require 'upfluence/tracing/sampler/stats'
 require 'upfluence/tracing/span'
 
 module Upfluence
@@ -67,11 +70,16 @@ module Upfluence
 
       # The resource describes the producer of the spans, e.g. the
       # service.name, and is set on every span.
+      #
+      # The sampler and the collector are measured in the root scope of the
+      # stats scope, by Sampler::Stats and Collector::Stats. Do not also wrap
+      # them, the spans would be counted twice.
       def initialize(collector:, sampler: DEFAULT_SAMPLER, resource: {},
-                     id_generator: RandomIDGenerator.new, clock: SystemClock.new)
+                     id_generator: RandomIDGenerator.new, clock: SystemClock.new,
+                     stats_scope: Upfluence::Stats.root_scope)
         @config = Config.new(
-          collector:    collector,
-          sampler:      sampler,
+          collector:    Collector::Stats.new(collector, scope: stats_scope),
+          sampler:      Sampler::Stats.new(sampler, scope: stats_scope),
           resource:     Attributes.merge({}, resource).freeze,
           id_generator: id_generator,
           clock:        clock

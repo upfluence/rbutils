@@ -222,16 +222,23 @@ start non recording spans and the `Net::HTTP` instrumentation does not add its
 headers, so that the requests of the exporter are not traced themselves, neither
 here nor by the backend.
 
-The metrics are recorded by wrapping the sampler and the collector given to the
-tracer, and by `Collector::Batch`, with the same names as the Go library. They
-all take a `scope:` option, which defaults to `Upfluence::Stats.root_scope`:
+The tracer and `Collector::Batch` are measured in `Upfluence::Stats.root_scope`,
+with the same metric names as the Go library. Give them a scope of another
+collector, or `Upfluence::Stats::NOOP_SCOPE` to disable the metrics, with the
+`stats_scope:` option of the tracer and the `scope:` option of
+`Collector::Batch`:
 
 ```ruby
 Upfluence::Tracing::Tracer.new(
-  collector: Upfluence::Tracing::Collector::Stats.new(collector),
-  sampler:   Upfluence::Tracing::Sampler::Stats.new(Upfluence::Tracing::Tracer::DEFAULT_SAMPLER)
+  collector:   Upfluence::Tracing::Collector::Batch.new(exporter, scope: scope),
+  stats_scope: scope
 )
 ```
+
+The tracer wraps its sampler and its collector with `Sampler::Stats` and
+`Collector::Stats`. These can be used on their own, e.g. to measure one
+collector of several, but not together with the metrics of the tracer: the spans
+would be counted twice.
 
 | Metric | Recorded by | Description |
 |---|---|---|

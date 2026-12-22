@@ -222,6 +222,45 @@ RSpec.describe Upfluence::Tracing::Tracer do
       expect(tracer.scope).to eq('')
     end
   end
+
+  describe 'metrics' do
+    let(:stats) { Upfluence::Stats::Collector::Static.new }
+    let(:scope) { Upfluence::Stats::RootScope.new(stats).scope('app', env: 'test') }
+
+    let(:want) do
+      [
+        ['tracing_sampling_decisions_total', { decision: 'drop', parent: 'none', kind: 'internal' }, 1],
+        ['tracing_sampling_decisions_total', { decision: 'record_and_sample', parent: 'none', kind: 'server' }, 1],
+        ['tracing_spans_collected_total', {}, 1]
+      ]
+    end
+
+    def counters
+      stats.snapshot.counters.map { |c| [c.name, c.labels, c.value] }
+    end
+
+    def start_spans(tracer)
+      tracer.tracer('child').in_span('foo', kind: :server) { nil }
+      tracer.in_span('bar') { nil }
+
+      # No sampling decision is made for the suppressed spans.
+      Upfluence::Tracing.suppress { tracer.in_span('buz', kind: :server) { nil } }
+    end
+
+    it 'measures the sampler and the collector in the given scope' do
+      start_spans(described_class.new(collector: tracing_collector, stats_scope: scope))
+
+      expect(counters).to eq(want)
+    end
+
+    it 'measures them in the root scope by default' do
+      allow(Upfluence::Stats).to receive(:root_scope).and_return(scope)
+
+      start_spans(described_class.new(collector: tracing_collector))
+
+      expect(counters).to eq(want)
+    end
+  end
 end
 
 RSpec.describe Upfluence::Tracing::NoopTracer do
