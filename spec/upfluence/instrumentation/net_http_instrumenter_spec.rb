@@ -90,6 +90,43 @@ RSpec.describe Upfluence::Instrumentation::NetHTTPInstrumenter do
     )
   end
 
+  it 'does not send the headers of a previous call when a request is reused' do
+    described_class.install(tracer: Upfluence::Tracing::NOOP_TRACER)
+
+    baggage = Upfluence::Tracing::Baggage::EMPTY.set('tenant', 'acme')
+    request = Net::HTTP::Get.new('/orders')
+
+    tracer.in_span('parent') do
+      Upfluence::Tracing.with_baggage(baggage) { http.request(request) }
+    end
+
+    http.request(request)
+
+    sent = Array.new(2) { requests.pop.last.slice('traceparent', 'baggage') }
+
+    expect(sent).to eq(
+      [
+        {
+          'traceparent' => '00-00000000000000000000000000000001-0000000000000001-01',
+          'baggage'     => 'tenant=acme'
+        },
+        {}
+      ]
+    )
+  end
+
+  it 'restores the headers set by the caller, even when the request fails' do
+    request = Net::HTTP::Post.new('/drop', 'baggage' => 'tenant=caller')
+    baggage = Upfluence::Tracing::Baggage::EMPTY.set('tenant', 'acme')
+
+    expect do
+      Upfluence::Tracing.with_baggage(baggage) { http.request(request) }
+    end.to raise_error(EOFError)
+
+    expect(requests.pop.last['baggage']).to eq('tenant=acme')
+    expect([request['traceparent'], request['baggage']]).to eq([nil, 'tenant=caller'])
+  end
+
   it 'records a single span when the connection is not started' do
     http.request(Net::HTTP::Get.new('/orders'))
 

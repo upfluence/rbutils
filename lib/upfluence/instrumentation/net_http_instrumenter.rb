@@ -5,9 +5,9 @@ module Upfluence
   module Instrumentation
     # Traces the requests sent with Net::HTTP. Once installed, every request
     # gets a client span, child of the current span, and the trace context
-    # and the baggage are added to its headers. Responses with a status of
-    # 400 or above set the span status to error, as do the exceptions raised
-    # by the request.
+    # and the baggage are added to its headers while it is sent. Responses
+    # with a status of 400 or above set the span status to error, as do the
+    # exceptions raised by the request.
     #
     #   Upfluence::Instrumentation::NetHTTPInstrumenter.install
     #
@@ -39,6 +39,29 @@ module Upfluence
         end
       end
 
+      # Writes the headers of a request and puts back the original ones with
+      # restore: the caller can send the same request again, from another
+      # context.
+      class RequestCarrier
+        def initialize(req)
+          @req      = req
+          @original = {}
+        end
+
+        def [](key)
+          @req[key]
+        end
+
+        def []=(key, value)
+          @original[key] = @req.get_fields(key) unless @original.key?(key)
+          @req[key]      = value
+        end
+
+        def restore
+          @original.each { |key, values| @req[key] = values }
+        end
+      end
+
       module Request
         def request(req, body = nil, &block)
           config = NetHTTPInstrumenter.config
@@ -51,9 +74,15 @@ module Upfluence
           name   = config.span_name ? config.span_name.call(self, req) : req.method
 
           tracer.in_span(name, kind: :client, attributes: tracing_attributes(req)) do |span|
-            config.propagator.inject(req)
+            carrier = RequestCarrier.new(req)
 
-            super(req, body, &block).tap { |response| trace_response(span, response) }
+            begin
+              config.propagator.inject(carrier)
+
+              super(req, body, &block).tap { |response| trace_response(span, response) }
+            ensure
+              carrier.restore
+            end
           end
         end
 
