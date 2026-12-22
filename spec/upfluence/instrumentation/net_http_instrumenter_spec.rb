@@ -171,6 +171,19 @@ RSpec.describe Upfluence::Instrumentation::NetHTTPInstrumenter do
     expect(tracing_collector.spans.map(&:name)).to eq(['GET 127.0.0.1'])
   end
 
+  it 'neither traces nor propagates the context of the suppressed requests' do
+    baggage = Upfluence::Tracing::Baggage::EMPTY.set('tenant', 'acme')
+
+    tracer.in_span('parent') do
+      Upfluence::Tracing.with_baggage(baggage) do
+        Upfluence::Tracing.suppress { http.request(Net::HTTP::Get.new('/spans')) }
+      end
+    end
+
+    expect(requests.pop.last.keys & %w[traceparent tracestate baggage]).to be_empty
+    expect(tracing_collector.spans.map(&:name)).to eq(['parent'])
+  end
+
   it 'does nothing once uninstalled' do
     described_class.uninstall
 

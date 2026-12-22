@@ -7,7 +7,8 @@ module Upfluence
     # gets a client span, child of the current span, and the trace context
     # and the baggage are added to its headers while it is sent. Responses
     # with a status of 400 or above set the span status to error, as do the
-    # exceptions raised by the request.
+    # exceptions raised by the request. The requests sent within
+    # Tracing.suppress are left untouched.
     #
     #   Upfluence::Instrumentation::NetHTTPInstrumenter.install
     #
@@ -68,6 +69,7 @@ module Upfluence
 
           # Net::HTTP calls request again once the connection is started.
           return super if config.nil? || !started?
+          return super if Tracing.current_context.suppressed?
           return super if config.request_filter && !config.request_filter.call(self, req)
 
           tracer = config.tracer || Tracing.tracer

@@ -210,8 +210,9 @@ collector = Upfluence::Tracing::Collector::Batch.new(
 ```
 
 Exports run within `Upfluence::Tracing.suppress { }`, in which tracers only
-start non recording spans, so that the requests of the exporter, e.g. through
-the `Net::HTTP` instrumentation, are not traced themselves.
+start non recording spans and the `Net::HTTP` instrumentation does not add its
+headers, so that the requests of the exporter are not traced themselves, neither
+here nor by the backend.
 
 ### Mixins
 
