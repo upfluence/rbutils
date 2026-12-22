@@ -222,13 +222,13 @@ start non recording spans and the `Net::HTTP` instrumentation does not add its
 headers, so that the requests of the exporter are not traced themselves, neither
 here nor by the backend.
 
-The metrics are recorded by wrapping the sampler given to the tracer, with the
-same names as the Go library. The `scope:` option defaults to
+The metrics are recorded by wrapping the sampler and the collector given to the
+tracer, with the same names as the Go library. The `scope:` option defaults to
 `Upfluence::Stats.root_scope`:
 
 ```ruby
 Upfluence::Tracing::Tracer.new(
-  collector: collector,
+  collector: Upfluence::Tracing::Collector::Stats.new(collector),
   sampler:   Upfluence::Tracing::Sampler::Stats.new(Upfluence::Tracing::Tracer::DEFAULT_SAMPLER)
 )
 ```
@@ -236,6 +236,7 @@ Upfluence::Tracing::Tracer.new(
 | Metric | Recorded by | Description |
 |---|---|---|
 | `tracing_sampling_decisions_total{decision,parent,kind}` | `Sampler::Stats` | Spans started, dropped ones included. `decision` is `drop`, `record_only` or `record_and_sample`, `parent` is `none`, `local` or `remote`. |
+| `tracing_spans_collected_total` | `Collector::Stats` | Finished spans handed to the collector. |
 
 To get the sampling rate of the traces started by a service, only look at the
 `server` and `consumer` spans whose `parent` is `none`: the default sampler
