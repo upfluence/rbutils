@@ -64,12 +64,22 @@ RSpec.describe Upfluence::Tracing::Collector::Batch do
 
   after { collector.close }
 
-  it 'fills the zero fields of the policy with the defaults' do
+  it 'fills the missing fields of the policy with the defaults' do
     expect(described_class::Policy.new(max_spans: 4096, flush_after: 1).with_defaults).to eq(
       described_class::Policy.new(
         max_spans: 4096, max_bytes: 4 * 1024 * 1024, max_queue: 4096, flush_after: 1, timeout: 30
       )
     )
+  end
+
+  it 'fills the zero and negative fields of the policy with the defaults' do
+    [0, -1].each do |value|
+      policy = described_class::Policy.new(
+        max_spans: value, max_bytes: value, max_queue: value, flush_after: value, timeout: value
+      )
+
+      expect(policy.with_defaults).to eq(described_class::DEFAULT_POLICY)
+    end
   end
 
   it 'exports a batch as soon as it is full, without tracing the export and with a deadline' do

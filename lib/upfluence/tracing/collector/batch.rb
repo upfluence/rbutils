@@ -23,8 +23,8 @@ module Upfluence
       class Batch
         class QueueFullError < StandardError; end
 
-        # When spans are exported. The nil fields take the value of
-        # DEFAULT_POLICY.
+        # When spans are exported. The nil, zero and negative fields take the
+        # value of DEFAULT_POLICY.
         #
         # max_spans: the maximum number of spans of a batch. A batch is
         #   exported as soon as this many spans are queued.
@@ -41,7 +41,7 @@ module Upfluence
         # timeout: the deadline, in seconds, of each export.
         Policy = Struct.new(:max_spans, :max_bytes, :max_queue, :flush_after, :timeout, keyword_init: true) do
           def with_defaults
-            policy = Policy.new(**DEFAULT_POLICY.to_h.merge(to_h.compact))
+            policy = Policy.new(**DEFAULT_POLICY.to_h.merge(to_h.select { |_, value| value&.positive? }))
             policy.max_queue = [policy.max_queue, policy.max_spans].max
 
             policy.freeze
