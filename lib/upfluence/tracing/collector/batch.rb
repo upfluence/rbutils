@@ -1,5 +1,6 @@
 require 'upfluence/context'
 require 'upfluence/logger'
+require 'upfluence/stats'
 require 'upfluence/tracing/context'
 
 module Upfluence
@@ -62,6 +63,50 @@ module Upfluence
 
         Entry = Struct.new(:span, :bytes, :at)
 
+        # The metrics only known by the queue, the ones of the exports are
+        # recorded by InstrumentedExporter.
+        class QueueMetrics
+          attr_reader :queued, :full, :closed
+
+          def initialize(scope)
+            dropped = Batch.dropped_counter(scope)
+
+            @queued = scope.gauge('queued_spans', docstring: 'Spans waiting to be exported')
+            @full   = dropped.with_labels(reason: :queue_full)
+            @closed = dropped.with_labels(reason: :closed)
+          end
+        end
+
+        class InstrumentedExporter
+          def initialize(exporter, scope)
+            @exporter   = exporter
+            @instrument = Upfluence::Stats::Instrument.new(scope, 'export', track_started: false)
+            @exported   = scope.counter('exported_spans_total', docstring: 'Spans exported without an error')
+            @failed     = Batch.dropped_counter(scope).with_labels(reason: :export_failed)
+          end
+
+          def export(spans)
+            @instrument.exec { @exporter.export(spans) }
+            @exported.add(spans.length)
+          rescue StandardError
+            @failed.add(spans.length)
+
+            raise
+          end
+
+          def close
+            @exporter.close if @exporter.respond_to?(:close)
+          end
+        end
+
+        private_constant :QueueMetrics, :InstrumentedExporter
+
+        def self.dropped_counter(scope)
+          scope.counter_vector(
+            'dropped_spans_total', %i[reason], docstring: 'Spans lost before or during their export'
+          )
+        end
+
         attr_reader :policy
 
         # The sizer estimates the payload size of a span, it enables
@@ -69,11 +114,21 @@ module Upfluence
         # size. The error handler is called with the errors raised by the
         # exporter and with a QueueFullError when spans were dropped, from
         # the background thread, never from collect.
-        def initialize(exporter, policy: DEFAULT_POLICY, sizer: nil, error_handler: DEFAULT_ERROR_HANDLER)
-          @exporter      = exporter
+        #
+        # The metrics are registered in the root scope of the stats scope,
+        # without its namespace and tags, to have the same names in every
+        # application. The name is their collector label: the collectors of an
+        # application must have different names, otherwise they overwrite the
+        # queued_spans gauge of each other.
+        def initialize(exporter, policy: DEFAULT_POLICY, sizer: nil, error_handler: DEFAULT_ERROR_HANDLER,
+                       scope: Upfluence::Stats.root_scope, name: 'default')
+          scope = scope.root_scope.scope('tracing_batch', collector: name)
+
+          @exporter      = InstrumentedExporter.new(exporter, scope)
           @policy        = policy.with_defaults
           @sizer         = sizer
           @error_handler = error_handler
+          @metrics       = QueueMetrics.new(scope)
 
           @mutex        = Mutex.new
           @cond         = ConditionVariable.new
@@ -91,12 +146,17 @@ module Upfluence
           entry = Entry.new(span, @sizer ? @sizer.call(span) : 0, now)
 
           @mutex.synchronize do
-            return if @closed
+            if @closed
+              @metrics.closed.inc
+
+              return
+            end
 
             ensure_running
 
             if @queue.length >= @policy.max_queue
               @dropped += 1
+              @metrics.full.inc
 
               return
             end
@@ -105,6 +165,7 @@ module Upfluence
 
             @queue << entry
             @queued_bytes += entry.bytes
+            @metrics.queued.update(@queue.length)
 
             @cond.signal if first || full?
           end
@@ -133,7 +194,7 @@ module Upfluence
 
           report_dropped
 
-          @exporter.close if @exporter.respond_to?(:close)
+          @exporter.close
 
           nil
         rescue StandardError => e
@@ -220,7 +281,11 @@ module Upfluence
 
           @queued_bytes -= bytes
 
-          @queue.shift(count).map(&:span)
+          entries = @queue.shift(count)
+
+          @metrics.queued.update(@queue.length)
+
+          entries.map(&:span)
         end
 
         def export(batch)

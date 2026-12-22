@@ -223,8 +223,8 @@ headers, so that the requests of the exporter are not traced themselves, neither
 here nor by the backend.
 
 The metrics are recorded by wrapping the sampler and the collector given to the
-tracer, with the same names as the Go library. The `scope:` option defaults to
-`Upfluence::Stats.root_scope`:
+tracer, and by `Collector::Batch`, with the same names as the Go library. They
+all take a `scope:` option, which defaults to `Upfluence::Stats.root_scope`:
 
 ```ruby
 Upfluence::Tracing::Tracer.new(
@@ -237,10 +237,22 @@ Upfluence::Tracing::Tracer.new(
 |---|---|---|
 | `tracing_sampling_decisions_total{decision,parent,kind}` | `Sampler::Stats` | Spans started, dropped ones included. `decision` is `drop`, `record_only` or `record_and_sample`, `parent` is `none`, `local` or `remote`. |
 | `tracing_spans_collected_total` | `Collector::Stats` | Finished spans handed to the collector. |
+| `tracing_batch_exported_spans_total{collector}` | `Collector::Batch` | Spans exported without an error. |
+| `tracing_batch_dropped_spans_total{collector,reason}` | `Collector::Batch` | Spans lost. `reason` is `queue_full`, `export_failed` or `closed`, for the spans collected after `close`. |
+| `tracing_batch_queued_spans{collector}` | `Collector::Batch` | Spans waiting to be exported. |
+| `tracing_batch_export_total{collector,status}` | `Collector::Batch` | Calls to the exporter. `status` is `success` or `failed`. |
+| `tracing_batch_export_duration_seconds{collector}` | `Collector::Batch` | Duration of these calls. |
 
 To get the sampling rate of the traces started by a service, only look at the
 `server` and `consumer` spans whose `parent` is `none`: the default sampler
 drops the other root spans.
+
+The metrics are registered in the root scope of the given scope, without its
+namespace and tags, so that they have the same names in every application.
+
+The `collector` label is the `name:` option of `Collector::Batch`, `default`
+otherwise. Give each batch collector of an application its own name, or they
+overwrite the `tracing_batch_queued_spans` of each other.
 
 ### Mixins
 

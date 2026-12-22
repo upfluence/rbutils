@@ -162,6 +162,104 @@ RSpec.describe Upfluence::Tracing::Collector::Batch do
     end
   end
 
+  describe 'metrics' do
+    let(:gate) { Queue.new }
+    let(:stats) { Upfluence::Stats::Collector::Static.new }
+    let(:scope) { Upfluence::Stats::RootScope.new(stats).scope('app', env: 'test') }
+    let(:opts) { { scope: scope } }
+    let(:policy) { described_class::Policy.new(max_spans: 2, max_queue: 2, flush_after: 0.01) }
+
+    def values(snapshots)
+      snapshots.to_h do |s|
+        [[s.name.delete_prefix('tracing_batch_'), *s.labels.reject { |k, _| k == :collector }.values], s.value]
+      end
+    end
+
+    def metrics
+      snapshot = stats.snapshot
+
+      values(snapshot.counters).merge(values(snapshot.gauges)).merge(
+        snapshot.histograms.to_h { |h| [[h.name.delete_prefix('tracing_batch_')], h.count] }
+      )
+    end
+
+    # The exporter holds a, b and c are queued and d is dropped. e is
+    # collected once closed.
+    def collect_spans
+      collector.collect(span('a'))
+      exporter.wait_for(1)
+
+      %w[b c d].each { |name| collector.collect(span(name)) }
+
+      expect(metrics).to eq(
+        ['exported_spans_total']                 => 0,
+        ['dropped_spans_total', 'queue_full']    => 1,
+        ['dropped_spans_total', 'export_failed'] => 0,
+        ['dropped_spans_total', 'closed']        => 0,
+        ['queued_spans']                         => 2,
+        ['export_duration_seconds']              => 0
+      )
+
+      2.times { gate << true }
+      collector.close
+      collector.collect(span('e'))
+    end
+
+    it 'labels the metrics with the name of the collector' do
+      policy = described_class::Policy.new(flush_after: 60)
+      sentry = described_class.new(exporter_class.new, policy: policy, scope: scope, name: 'sentry')
+      other  = described_class.new(exporter_class.new, policy: policy, scope: scope)
+
+      2.times { sentry.collect(span('a')) }
+      other.collect(span('b'))
+
+      expect(stats.snapshot.gauges.map(&:to_h)).to eq(
+        [
+          { name: 'tracing_batch_queued_spans', labels: { collector: 'default' }, value: 1 },
+          { name: 'tracing_batch_queued_spans', labels: { collector: 'sentry' }, value: 2 }
+        ]
+      )
+
+      [sentry, other].each(&:close)
+    end
+
+    context 'when the exports succeed' do
+      let(:exporter) { exporter_class.new(gate: gate) }
+
+      it 'counts the exported and dropped spans, the exports and the queued spans' do
+        collect_spans
+
+        expect(metrics).to eq(
+          ['exported_spans_total']                 => 3,
+          ['dropped_spans_total', 'queue_full']    => 1,
+          ['dropped_spans_total', 'export_failed'] => 0,
+          ['dropped_spans_total', 'closed']        => 1,
+          ['queued_spans']                         => 0,
+          %w[export_total success]                 => 2,
+          ['export_duration_seconds']              => 2
+        )
+      end
+    end
+
+    context 'when the exports fail' do
+      let(:exporter) { exporter_class.new(gate: gate, error: IOError.new('unreachable')) }
+
+      it 'counts the spans as dropped' do
+        collect_spans
+
+        expect(metrics).to eq(
+          ['exported_spans_total']                 => 0,
+          ['dropped_spans_total', 'queue_full']    => 1,
+          ['dropped_spans_total', 'export_failed'] => 3,
+          ['dropped_spans_total', 'closed']        => 1,
+          ['queued_spans']                         => 0,
+          %w[export_total failed]                  => 2,
+          ['export_duration_seconds']              => 2
+        )
+      end
+    end
+  end
+
   it 'exports in a forked process the spans it collected, not the ones of its parent', if: Process.respond_to?(:fork) do
     reader, writer = IO.pipe
 
