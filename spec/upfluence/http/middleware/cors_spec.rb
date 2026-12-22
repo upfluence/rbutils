@@ -12,7 +12,8 @@ RSpec.describe Upfluence::HTTP::Middleware::CORS do
     expect(response.headers).to include(
       'access-control-allow-origin' => '*',
       'access-control-allow-headers' => 'Authorization, Content-Type, Scope, X-Upfluence-Plugin-Version',
-      'access-control-allow-methods' => 'GET, POST, PUT, OPTIONS, DELETE'
+      'access-control-allow-methods' => 'GET, POST, PUT, OPTIONS, DELETE',
+      'access-control-expose-headers' => 'X-Upfluence-Trace-Id'
     )
   end
 end
