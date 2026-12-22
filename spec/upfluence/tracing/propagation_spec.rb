@@ -99,6 +99,7 @@ RSpec.describe Upfluence::Tracing::Propagation do
     it 'ignores a missing or invalid baggage' do
       expect(propagator.extract({}, context: empty)).to be(empty)
       expect(propagator.extract({ 'baggage' => 'tenant' }, context: empty)).to be(empty)
+      expect(propagator.extract({ 'baggage' => ';' }, context: empty)).to be(empty)
     end
   end
 

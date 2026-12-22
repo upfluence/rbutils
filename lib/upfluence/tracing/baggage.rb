@@ -73,7 +73,8 @@ module Upfluence
         private
 
         def parse_member(raw)
-          entry, *raw_properties = raw.split(';')
+          # Without a limit, split returns no entry at all for ";".
+          entry, *raw_properties = raw.split(';', -1)
           key, value = entry.split('=', 2)
 
           raise InvalidBaggageError, "invalid member #{raw.inspect}" if value.nil?

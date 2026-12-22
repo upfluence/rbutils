@@ -33,6 +33,9 @@ RSpec.describe Upfluence::Tracing::Baggage do
 
     [
       ['missing value', 'tenant'],
+      ['empty member', ';'],
+      ['empty member among valid ones', 'tenant=acme, ; ,region=eu'],
+      ['empty member with a property', ';flag'],
       ['invalid key', 'ten ant=acme'],
       ['invalid percent encoding', 'tenant=%G1'],
       ['truncated percent encoding', 'tenant=%4'],

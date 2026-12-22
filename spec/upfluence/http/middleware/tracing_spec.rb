@@ -59,6 +59,12 @@ RSpec.describe Upfluence::HTTP::Middleware::Tracing do
     }.compact
   end
 
+  it 'serves the requests with a malformed baggage' do
+    response = request(:get, '/users/42', 'HTTP_BAGGAGE' => ';')
+
+    expect([response.status, seen]).to eq([200, [[span_context(1, 1), nil]]])
+  end
+
   it 'reads the server address from the host header' do
     request(:get, '/users/42', 'HTTP_HOST' => 'localhost:9292')
 
