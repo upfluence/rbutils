@@ -5,7 +5,8 @@ module Upfluence
         HEADERS = {
           'access-control-allow-origin' => '*',
           'access-control-allow-headers' => 'Authorization, Content-Type, Scope, X-Upfluence-Plugin-Version',
-          'access-control-allow-methods' => 'GET, POST, PUT, OPTIONS, DELETE'
+          'access-control-allow-methods' => 'GET, POST, PUT, OPTIONS, DELETE',
+          'access-control-expose-headers' => 'X-Upfluence-Trace-Id'
         }.freeze
 
         def initialize(app, headers = nil)

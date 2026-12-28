@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'spec_helper'
+require 'support/tracing'
 require 'upfluence/pool'
 
 RSpec.describe Upfluence::Pool do
@@ -219,6 +220,74 @@ RSpec.describe Upfluence::Pool do
         end
 
         expect(elapsed).to be < 1
+      end
+    end
+  end
+
+  describe 'tracing' do
+    include TracingHelpers
+
+    let(:options) { { name: 'clients', tracer: build_tracer, timeout: 0.05 } }
+
+    subject(:pool) { described_class.new(1, { metrics: spy_metrics }.merge(options), &method(:build_resource)) }
+
+    def get_span(id, waited:, **fields)
+      span_record(
+        name:         'pool.get',
+        span_context: span_context(id, id),
+        attributes:   {
+          'upfluence.pool.name'   => 'clients',
+          'upfluence.pool.max'    => 1,
+          'upfluence.pool.waited' => waited
+        },
+        **fields
+      )
+    end
+
+    it 'traces the gets that do not wait' do
+      pool.pop
+
+      expect(tracing_collector.spans).to eq([get_span(1, waited: false)])
+    end
+
+    it 'flags the gets that waited for a resource' do
+      resource = pool.pop
+      waiting  = Thread.new { pool.pop(timeout: 5) }
+
+      Thread.pass until waiting.status == 'sleep'
+      pool.push(resource)
+
+      expect(waiting.value).to equal(resource)
+      expect(tracing_collector.spans.map { |s| s.attributes['upfluence.pool.waited'] }).to eq([false, true])
+    end
+
+    it 'records the timeouts' do
+      pool.pop
+
+      expect { pool.pop }.to raise_error(Timeout::Error)
+
+      expect(tracing_collector.spans.last).to eq(
+        get_span(
+          2,
+          waited: true,
+          events: [
+            Upfluence::Tracing::Record::Event.new(
+              name:       'exception',
+              time:       TracingHelpers::T0,
+              attributes: { 'exception.message' => 'Waited 0.05 sec', 'exception.type' => 'Timeout::Error' }
+            )
+          ],
+          status: Upfluence::Tracing::Record::Status.new(code: :error, description: 'Waited 0.05 sec')
+        )
+      )
+    end
+
+    context 'without a tracer' do
+      let(:options) { {} }
+
+      it 'uses the global tracer, the noop one by default' do
+        expect(pool.pop).not_to be_nil
+        expect(tracing_collector.spans).to be_empty
       end
     end
   end

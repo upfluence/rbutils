@@ -21,6 +21,7 @@ Gem::Specification.new do |spec|
   spec.add_development_dependency "appraisal", "~> 2.5"
   spec.add_development_dependency "rake", ">= 13.0.0"
   spec.add_development_dependency "rspec", ">= 3.10"
+  spec.add_development_dependency "sqlite3", ">= 1.4"
   spec.add_runtime_dependency 'upfluence-thrift'
   spec.add_runtime_dependency 'sinatra', '>= 2.1', '< 5'
   spec.add_runtime_dependency 'redis'
