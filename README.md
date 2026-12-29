@@ -192,6 +192,23 @@ not for the literals written in the queries, nor for any value when prepared
 statements are disabled: use `include_sql: false` if that can leak sensitive
 data.
 
+The spans describe the database from the configuration of the pool. An adapter
+finding its database by itself can implement `tracing_attributes`, the returned
+hash is added to its `db.connection.connect` and query spans:
+
+```ruby
+def tracing_attributes
+  { 'server.address' => @endpoint.address, 'server.port' => @endpoint.port }
+end
+```
+
+`db.system.name` is the name of the adapter for the ones `rbutils` does not know,
+unless the library defining the adapter registers it:
+
+```ruby
+Upfluence::Instrumentation::ActiveRecordInstrumenter.register_db_system('my_adapter', 'postgresql')
+```
+
 `Upfluence::Pool#pop` is traced as a `pool.get` span, flagged with
 `upfluence.pool.waited` when no resource was free; pass `name:` (and
 optionally `tracer:`) to the pool options to label it.

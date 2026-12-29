@@ -192,6 +192,81 @@ RSpec.describe Upfluence::Instrumentation::ActiveRecordInstrumenter do
     end
   end
 
+  describe 'adapters with tracing attributes' do
+    let(:adapter_class) { ActiveRecord::ConnectionAdapters::SQLite3Adapter }
+
+    # As an adapter picking its endpoint when it connects.
+    before do
+      described_class.uninstall
+      pool.disconnect!
+      described_class.install(tracer: tracer, scope: Upfluence::Stats::RootScope.new(stats))
+
+      adapter_class.class_eval do
+        def tracing_attributes
+          { 'db.namespace' => 'widgets', 'server.address' => connected? ? 'db-1' : nil }
+        end
+      end
+    end
+
+    after { adapter_class.remove_method(:tracing_attributes) }
+
+    it 'adds them to the connection and to its first query' do
+      pool.with_connection { |c| c.select_value('SELECT 1') }
+
+      expect(tracing_collector.spans.to_h { |s| [s.name, s.attributes] }).to eq(
+        'db.connection.connect'  => checkout_attributes.merge(
+          'db.namespace' => 'widgets', 'server.address' => 'db-1'
+        ),
+        'SELECT'                 => query_attributes(nil, 'SELECT', 'SELECT 1', 1).merge(
+          'db.namespace' => 'widgets', 'server.address' => 'db-1'
+        ),
+        'db.connection.checkout' => checkout_attributes
+      )
+    end
+
+    it 'reports their errors without failing the query' do
+      adapter_class.class_eval do
+        def tracing_attributes
+          raise 'unknown endpoint'
+        end
+      end
+
+      expect(Upfluence.error_logger).to receive(:notify).with(
+        an_object_having_attributes(message: 'unknown endpoint')
+      ).twice
+
+      expect(pool.with_connection { |c| c.select_value('SELECT 1') }).to eq(1)
+      expect(tracing_collector.spans.map { |s| [s.name, s.status.code] }).to eq(
+        [
+          ['SELECT', :unset], ['db.connection.checkout', :unset], ['db.connection.connect', :unset]
+        ]
+      )
+    end
+  end
+
+  describe '.register_db_system' do
+    let(:db_config) do
+      ActiveRecord::DatabaseConfigurations::HashConfig.new('test', 'primary', adapter: 'custom')
+    end
+
+    after { described_class.instance_variable_set(:@db_systems, nil) }
+
+    it 'names the system of an adapter, its own name by default' do
+      expect(described_class.db_system(db_config)).to eq('custom')
+
+      described_class.register_db_system(:custom, 'postgresql')
+
+      expect(described_class.db_system(db_config)).to eq('postgresql')
+    end
+
+    it 'applies to the spans once installed and keeps the other adapters' do
+      described_class.register_db_system('custom', 'postgresql')
+      pool.with_connection { nil }
+
+      expect(tracing_collector.spans.map(&:attributes)).to eq([checkout_attributes])
+    end
+  end
+
   context 'with custom ignored names and without the SQL' do
     let(:install_opts) { { include_sql: false, ignore: %w[SCHEMA TRANSACTION] } }
 

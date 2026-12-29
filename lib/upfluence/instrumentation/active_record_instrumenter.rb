@@ -27,6 +27,14 @@ module Upfluence
     #
     #   Upfluence::Instrumentation::ActiveRecordInstrumenter.install
     #
+    # The database is described by the configuration of the pool. An adapter
+    # finding it by itself, e.g. through a service discovery, can implement
+    # tracing_attributes: the hash it returns is added to its connection and
+    # query spans, over the attributes of the configuration. It is called when
+    # the spans finish, once the adapter is connected, for every query. The
+    # libraries defining an adapter give its db.system.name, the name of the
+    # adapter by default, with register_db_system.
+    #
     # Installing it patches ActiveRecord::ConnectionAdapters::ConnectionPool
     # and AbstractAdapter for the whole process.
     module ActiveRecordInstrumenter
@@ -116,9 +124,8 @@ module Upfluence
         def trace_checkout(config, pool, &block)
           db_config  = pool.db_config
           started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          attributes = { SYSTEM => db_system(db_config), POOL_NAME => db_config.name, POOL_MAX => pool.size }
 
-          config.current_tracer.in_span(CHECKOUT_SPAN_NAME, attributes: attributes, &block)
+          config.current_tracer.in_span(CHECKOUT_SPAN_NAME, attributes: pool_attributes(pool), &block)
         rescue ::ActiveRecord::ConnectionTimeoutError
           config.checkout_timeouts.with_labels(pool: db_config.name).inc
 
@@ -132,21 +139,46 @@ module Upfluence
         end
 
         def trace_connect(config, adapter, &block)
-          pool       = adapter.respond_to?(:pool) ? adapter.pool : nil
-          db_config  = pool.respond_to?(:db_config) ? pool.db_config : nil
-          attributes = {}
+          pool = adapter.respond_to?(:pool) ? adapter.pool : nil
 
-          if db_config
-            attributes[SYSTEM]    = db_system(db_config)
-            attributes[POOL_NAME] = db_config.name
-            attributes[POOL_MAX]  = pool.size
+          config.current_tracer.in_span(CONNECT_SPAN_NAME, attributes: pool_attributes(pool)) do |span|
+            block.call
+          ensure
+            record_adapter(span, adapter)
           end
+        end
 
-          config.current_tracer.in_span(CONNECT_SPAN_NAME, attributes: attributes, &block)
+        def pool_attributes(pool)
+          db_config = pool.respond_to?(:db_config) ? pool.db_config : nil
+
+          return {} unless db_config
+
+          { SYSTEM => db_system(db_config), POOL_NAME => db_config.name, POOL_MAX => pool.size }
+        end
+
+        # An error of the adapter must not fail the query nor the connection.
+        def record_adapter(span, adapter)
+          return unless span.recording? && adapter.respond_to?(:tracing_attributes)
+
+          span.set_attributes(adapter.tracing_attributes || {})
+        rescue StandardError => e
+          Upfluence.error_logger.notify(e)
         end
 
         def db_system(db_config)
-          DB_SYSTEMS.fetch(db_config.adapter.to_s, db_config.adapter.to_s)
+          db_systems.fetch(db_config.adapter.to_s, db_config.adapter.to_s)
+        end
+
+        # Sets the db.system.name of the databases using the adapter. It can
+        # be called before or after install.
+        def register_db_system(adapter, system)
+          @db_systems = db_systems.merge(adapter.to_s => system.to_s).freeze
+        end
+
+        private
+
+        def db_systems
+          @db_systems || DB_SYSTEMS
         end
       end
 
@@ -200,6 +232,9 @@ module Upfluence
           return if span.nil?
 
           span.set_attributes(RETURNED_ROWS => payload[:row_count])
+
+          # The first query of a connection starts before it is opened.
+          ActiveRecordInstrumenter.record_adapter(span, payload[:connection])
 
           if (error = payload[:exception_object])
             span.record_exception(error)
